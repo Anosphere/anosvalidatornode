@@ -107,6 +107,7 @@ The validator door (port 3000; KB is 1024 bytes):
 | `/create-account` | 96 KB | the shape; each of the eight public keys decodes for its algorithm, each signature decodes and verifies against its key over the canonical payload. The id hashes, uniqueness and the binding are the worker's |
 | `/anos-transfer` | 64 KB | the transfer shape, `transactionType` one of six; every signature present is a string that decodes, both halves of each pair; then the type's rule, one of two: at least two of the three pairs (any two pairs) for five of the types, since 2026-11-07; for a `breakGlassTransfer` the break-glass pair alone, both halves, with no user-pair signature beside it, since 2026-11-08 |
 | `/transfer-to-fund` | 64 KB | the transferToFund shape; signatures as above, any two pairs |
+| `/payment-to-fund` | 64 KB | the paymentToFund shape, with the form of `paymentFor`; signatures as above, any two pairs |
 | `/fund-proposal` | 64 KB | the fundProposal shape, payouts included; signatures, any two pairs |
 | `/attestation` | 64 KB | the follow-up shape with `payload.type` `attestation`, signer `attestorId`; signatures, any two pairs |
 | `/assisted-transfer-cancel` | 64 KB | follow-up, kind `assistedTransferCancel`, signer `accountId` |
@@ -118,6 +119,8 @@ The validator door (port 3000; KB is 1024 bytes):
 | `/list-dao-stakes` | 4 KB | the body is an object (400 `bad request shape`), the worker's own check; the first public read, no envelope and no signature, since 2026-11-08 (`docs/schemas.md` section 6). Nothing in the body is read; the stakes are the worker's |
 | `/list-fund-proposals` | 4 KB | the body is an object (400 `bad request shape`), the worker's own check; public, no envelope and no signature, since 2026-11-08 (`docs/schemas.md` section 7). `status`, `limit`, `offset`, `from` and `to` are the worker's (400 `invalid status`, `invalid limit`, `invalid offset`, `invalid from`, `invalid to`) |
 | `/get-fund-proposal` | 4 KB | the body is an object (400 `bad request shape`), the worker's own check; public, as above (`docs/schemas.md` section 7). `transactionId` is the worker's (400 `invalid transactionId`, 404 `unknown proposal`) |
+| `/list-fund-payments` | 4 KB | the body is an object (400 `bad request shape`), the worker's own check; public, no envelope and no signature, since 2026-11-27 (`docs/schemas.md` section 12). `accountId`, `afterPosition` and `limit` are the worker's (400 `invalid accountId`, `invalid afterPosition`, `invalid limit`) |
+| `/confirm-transaction` | 4 KB | the body is an object (400 `bad request shape`), the worker's own check; public, as above (`docs/schemas.md` section 12). `transactionId`, `accountId`, `accountIdTo` and `amount` are the worker's (400 `invalid transactionId`, `invalid accountId`, `invalid accountIdTo`, `invalid amount`) |
 | `/transaction-approval` | 96 KB | the worker's shape; `originatingValidator` is an active registry row; `signature.key` decodes as P-256 and verifies against that row's key over the canonical payload |
 | `/proof-of-acceptance` | 64 KB | as above, and every receipt has the approved-receipt shape and a decoding `signature.key` (receipts are not verified at the door) |
 | `/attachment-approval` | 64 KB | as `/transaction-approval`, with the attachment approval's shape |
@@ -179,7 +182,13 @@ answers 429 with `Retry-After: 1`. The source IP is the `X-Real-IP` header
 nginx sets. Allowlisted IPs skip the bucket: every doorman IP read from the
 active rows of the registry copy, plus the `ALLOWLIST_IPS` line of
 `network/testnet.env`, the wallet proxy servers' own public IPs. Not the
-masterpod, which makes no outbound call, and not a load balancer's
+masterpod, which makes no outbound call (since 2026-11-08 it does call a
+validator, through that validator's doorman: one public read, the DAO
+stake read `/list-dao-stakes`; and since 2026-11-27 the door also lets
+through `/list-fund-payments` and `/confirm-transaction`, which are made
+for the masterpod and which it will call once its own side is built; it
+is still not on the list, so a doorman counts it like any caller;
+`docs/schemas.md` sections 6 and 12), and not a load balancer's
 address, since a Hetzner server's outbound traffic leaves from the server's
 own IP. The limiter lives in the Node door rather than in nginx because the
 allowlist is dynamic.
@@ -377,9 +386,9 @@ src/
   checks/account-keys.js         the eight account keys, in order, with algorithms (copy)
   checks/account-signatures.js   the three signing pairs and the break-glass pair, the two rules, decode-only
   checks/create-account.js       shape, eight keys decode, eight signatures decode and verify
-  checks/transfers.js            /anos-transfer, /transfer-to-fund, /fund-proposal
+  checks/transfers.js            /anos-transfer, /transfer-to-fund, /payment-to-fund, /fund-proposal
   checks/follow-ups.js           the six follow-up routes and the nine kinds
-  checks/reads.js                the seven signed reads and the three public reads
+  checks/reads.js                the seven signed reads and the five public reads
   checks/validator-messages.js   the fourteen validator routes (seven, plus the catch-up build's seven), verified against the registry
   checks/keyholder.js            the ten keyholder routes by level
 scripts/
@@ -424,4 +433,7 @@ keyholder route `/get-owner`, let through the keyholder door for a
 locked-out person's recovery; section 9, "The locked transfer cancel
 (2026-11-11)", the sender's cancel of a guarded or vault transfer,
 `/locked-transfer-cancel`, the sixth follow-up route, let through the
-validator door.
+validator door; section 12, "The payment to the Fund and two more public
+reads (2026-11-27)", the payment to the fund that says what it is for,
+`/payment-to-fund`, and the public reads `/list-fund-payments` and
+`/confirm-transaction`, let through the validator door.

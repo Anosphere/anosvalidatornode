@@ -61,11 +61,12 @@ the doorman VM is the test.
   limiter in Node** (`src/limit/rate-limit.js`), since the allowlist is
   dynamic. fail2ban reads nginx's access log (`deploy/fail2ban/`).
 - **Body caps per route.** Port 3000: 96 KB for `/create-account` and
-  `/transaction-approval`; 64 KB for the other nine wallet submission
+  `/transaction-approval`; 64 KB for the other ten wallet submission
   routes, `/attachment-approval` and both proof routes; 16 KB for the seven
-  signed reads; 4 KB for `/ready-announcement` and the three public reads,
+  signed reads; 4 KB for `/ready-announcement` and the five public reads,
   `/list-dao-stakes` (section 6), `/list-fund-proposals` and
-  `/get-fund-proposal` (section 7); 256 KB for `/official-list` and
+  `/get-fund-proposal` (section 7) and `/list-fund-payments` and
+  `/confirm-transaction` (section 12); 256 KB for `/official-list` and
   `/final-declaration`. Port 3200: 32 KB for every route. nginx caps each
   port at its largest route (256k, 32k); the door caps per route with
   `express.raw`, answering 413 `request body too large` either way.
@@ -1354,3 +1355,327 @@ What each new point prints, the first time and on a later run:
   role on it. Such an account can also read the bucket, and delete a file
   once it is older than 365 days. The lock is what protects the files.
   Narrowing the account is not in this build.
+
+## 12. The payment to the Fund and two more public reads (2026-11-27)
+
+The doorman's part of the payment to the Fund, from
+`~/Desktop/Z-TestNet/forclaude/validator-fund-payment-plan-1.md` (FINAL,
+2026-11-27; the validator's `docs/schemas.md` section 35). It is plan 1
+of the business pods addition. A business pod will pay its fee into the
+fund. On the validators that payment is a new transaction type,
+`paymentToFund`, with a field `paymentFor` that says in one word what the
+payment is for. The validator that receives a payment asks the masterpod
+before it takes it. And a validator answers two more public reads, both
+made for the masterpod: one lists an account's payments to the fund, and
+one says whether a transfer that the asker describes is written.
+
+The validator door passes only the paths in its table, so each of the
+three routes gets its line. Without the lines the door would answer `404
+{ "error": "Not Found", "path" }` to every payment and to both reads
+before a validator saw them.
+
+```
+POST /payment-to-fund        a body of at most 64 KB
+{ payload: { accountId, transactionId, previousTransactionId,
+             transactionType: "paymentToFund", amount, accountIdTo,
+             createdAt, paymentFor },
+  signatures: the sender's, any two pairs }
+
+POST /list-fund-payments     a body of at most 4 KB
+{ accountId, afterPosition?, limit? }
+
+POST /confirm-transaction    a body of at most 4 KB
+{ transactionId, accountId, accountIdTo, amount }
+```
+
+**`POST /payment-to-fund`** will come from the wallet's server. The door
+checks it as it checks a stake at `/transfer-to-fund`
+(`src/checks/transfers.js` `paymentToFundCheck`). First the shape, which
+is the validator's own function, copied with its reasons
+(`checkPaymentToFundShape`): the body and the payload are objects;
+`accountId`, `transactionId`, `previousTransactionId`, `amount`,
+`accountIdTo` and `createdAt` are strings; `transactionType` is
+`paymentToFund`; `paymentFor` is a string of 1 to 32 letters and digits,
+the first a letter (`/^[A-Za-z][A-Za-z0-9]{0,31}$/`), else `400
+payload.paymentFor must be 1 to 32 letters and digits, the first a
+letter`; and `signatures` is an object. Then the signatures, under any
+two pairs: of the three signing pairs, each signature that is present is
+a string that decodes and has the other half of its pair beside it, and
+at least two of the pairs have signed. A break-glass signature beside
+them is not looked at, as with a stake. The door keeps no list of what a
+payment may be for: `businessLicense`, `businessAI` and every other word
+of that form pass, and only the masterpod knows the purposes (the plan's
+decisions 9 and 23). The rest is the worker's: the ids, that
+`accountIdTo` is the fund, the paying account and its type, the
+signatures against the account's keys, the date, the balance, and the
+question to the masterpod before a payment is taken.
+
+**`POST /list-fund-payments`** and **`POST /confirm-transaction`** are
+public reads, built like the three of sections 6 and 7: no envelope and
+no signature. They are made for the masterpod, which has no anos account
+and no validator key to sign with (the validator's 35.3), and anybody can
+send them. The door checks what the worker checks first, that the body
+is an object, else `400 bad request shape` (`src/checks/reads.js`
+`publicReadCheck`, the check the three public reads have). Nothing in
+the body is read at the door. The fields are the worker's, refused with
+its own words: `400 invalid accountId`, `invalid afterPosition` and
+`invalid limit` at the first read, and `400 invalid transactionId`,
+`invalid accountId`, `invalid accountIdTo` and `invalid amount` at the
+second. The worker's answers are relayed as they come: `200 { asOf,
+payments: [ { transactionId, position, amount, paymentFor, createdAt }
+] }` from the first; `200 { written: true, type, position, writtenAt }`
+or `200 { written: false }` from the second; and `503 not counted yet`
+from a validator that does not count itself. The second read answers a
+no with a 200 and never with a 404, because a 404 is what a door or a
+validator without the route answers (the plan's decision 25).
+
+When the routes are used. No payment of the new type can be made yet.
+The masterpod's route for the validator's question, `POST
+/check-fund-payment`, comes with a later plan, together with the
+wallet's page, and until it exists every validator refuses every payment
+of the new type (the validator's 35.2). The two reads answer at once on
+a validator whose worker and doorman both run the new code. The
+masterpod's own calls of them come with the later plan too. Its servers
+are not on the door's list of addresses that skip the rate limit: a
+doorman counts them like any caller, with a bucket of 20 refilled at 5
+per second (1.1; the plan's known limit 8).
+
+Step 2 of the plan, built 2026-11-27. Nothing else in the door changes:
+the other 34 routes of the validator door, the keyholder door, the rate
+limit and the relay are as they were. No new npm package, no setting and
+no value of a setting changes, the registry copy is as it was, and no
+file under `deploy/` changes: nginx hands every path of the port to the
+door (`deploy/nginx/doorman.conf`, `location /`) and caps the port at
+256k, and each route's own cap is the door's.
+
+The pull. Each validator's doorman pulls and restarts in the round of
+pulls to version 4 of the validator's code (the plan's section 6; the
+validator's 35.5). It is the first round that touches the doormen. The
+worker and the doorman of one validator can be done in either order.
+Until both are done, the three new routes answer `404` at that
+validator, and everything else works as before. A doorman on the code of
+before holds nothing up between validators: it lets an approval through
+that carries a payment, because of an approval's embedded transaction
+the door asks only that it is an object
+(`src/checks/validator-messages.js` `checkTransactionApprovalShape`;
+tried by the planning chat with the door of 4cfade2). The later plan
+switches the masterpod's route on only when all 25 validators, all 25
+doormen and both signing servers run this plan's code (the plan's
+decision 32).
+
+The checks were `node --check` on the three files, the plan's own script
+for the nine places, the comparison with the planning chat's tried copy,
+and one import of the route table; and beyond the plan the real program
+was started in a scratch folder (12.2). No door of the network was
+touched.
+
+### 12.1 The change
+
+- `src/checks/transfers.js`: `paymentToFundCheck(body)`, exported, after
+  `transferToFundCheck`: `checkPaymentToFundShape(body)`, then
+  `checkSignaturesDecode(body.signatures, ANY_TWO_PAIRS)`, each refusal
+  a 400 with its reason. `checkPaymentToFundShape`, after
+  `checkTransferToFundShape`: the validator's function of that name
+  (its `src/fund/fund.service.js`), copied with its reasons. Two
+  constants after `TRANSFER_TO_FUND`: `PAYMENT_TO_FUND`,
+  `'paymentToFund'`, and `PAYMENT_FOR`, `/^[A-Za-z][A-Za-z0-9]{0,31}$/`,
+  each with a one-line comment. The header says four transaction routes,
+  names `/payment-to-fund` and `checkPaymentToFundShape`, and says that
+  the question to the masterpod is the worker's.
+- `src/checks/reads.js`, comments only: the header counts the five
+  public reads and names the two new paths with this section, and the
+  JSDoc of `publicReadCheck` names the worker's five functions and the
+  fields of the two new reads. No line of code changes.
+- `src/doors/validator.routes.js`: the import of `paymentToFundCheck`;
+  `{ method: 'POST', path: '/payment-to-fund', maxBytes: 64 * 1024,
+  check: paymentToFundCheck }` after the line of `/transfer-to-fund`;
+  after the line of `/get-fund-proposal`, `{ method: 'POST', path:
+  '/list-fund-payments', maxBytes: 4 * 1024, check: publicReadCheck }`
+  and the same line for `/confirm-transaction`, in that order; the
+  comment above the public reads names sections 6, 7 and 12.
+- `src/checks/account-signatures.js`, on the user's word (12.2), a
+  comment only: the comment of `ANY_TWO_PAIRS`, which says who signs
+  under the rule, names the payments to the fund too. No line of code
+  changes.
+- `README.md`: in the validator door's table, a `/payment-to-fund` row
+  after the row of `/transfer-to-fund`, and rows for
+  `/list-fund-payments` and `/confirm-transaction` after the row of
+  `/get-fund-proposal`; the Layout line of `checks/transfers.js` names
+  the new route, and the one of `checks/reads.js` says five public
+  reads; the design record paragraph names this section; and in "Rate
+  limits and bans" the sentence "Not the masterpod, which makes no
+  outbound call" has a dated clause in brackets (12.2).
+- `docs/schemas.md`: this section; 1.1's body caps bullet. The wallet
+  submission routes are eleven with the new one, so 64 KB is for "the
+  other ten", and the public reads at 4 KB are five, the two new ones
+  named with this section.
+
+### 12.2 Notes from the build
+
+Where the plan was silent the simplest thing was chosen and is recorded
+here; nothing in 12.1 was changed.
+
+- **The build was made on main at 4cfade2**, the commit the plan read,
+  with a clean working tree. The last section was 11, so this is 12, as
+  the plan expected. The validator's step 1 was built the same evening
+  and was read from its folder and then from its commit 80a2306, "The
+  payment to the Fund: a transaction type of its own that says what it
+  is for, asked of the masterpod by the validator that receives it; two
+  public reads; the balance trigger's list is checked at the start". The
+  strings the door mirrors are its: the type `paymentToFund` and the
+  rule for `paymentFor` (`PAYMENT_TO_FUND` and `PAYMENT_FOR` in its
+  `src/fund/fund.service.js`), the three paths (`src/fund/fund.router.js`
+  and `src/reads/reads.router.js`), and `bad request shape`, the first
+  check of both `listFundPayments` and `confirmTransaction` in its
+  `src/reads/reads.service.js`. Its `checkPaymentToFundShape` and the
+  door's copy are the same, letter for letter.
+- **The nine places were put in by the plan's own script**, `edits.py`
+  of the folder `validator-fund-payment-plan-1-tools` beside the plan,
+  from the plan's own blocks: first into a scratch copy of the commit,
+  then into the repo. Every Old block stood exactly once in its file, as
+  whole lines. The script's check says that the three files are the
+  commit's files with the nine places put in. They are also, byte for
+  byte, the three files of the planning chat's tried copy
+  (`tried-copy/doormansoftware.patch` of that folder, applied to another
+  copy of the commit, then `cmp`). So what the planning chat tried with
+  the real door in front of a scratch validator (point 16 of the plan's
+  "What was tried") was tried with these files.
+- **Nothing in the nine places differed from the plan.**
+- **The caps are the plan's.** The payment has the 64 KB of the stake's
+  route: a payment signed by two pairs, in hex, measured 19,321 bytes in
+  the build's run, and one signed by all three 28,734. The two reads
+  have the 4 KB of the other public reads: a `/list-fund-payments` body
+  with all three fields measured 125 bytes, and a `/confirm-transaction`
+  body 263. The header comment of `validator.routes.js`, which lists
+  measured sizes, was not touched: its "a transfer or follow-up with
+  three pairs 28 KB" covers the payment.
+- **Where the plan left the words open.** The README's row of the
+  payment has the plan's words. The two rows of the reads say what the
+  door checks (an object, 400 `bad request shape`), that the read is
+  public and since when, and which fields are the worker's with the
+  worker's word for a bad one, in the shape of the `/get-fund-proposal`
+  row; the second says "as above" for what the first spells out. The
+  README's design record paragraph gained its clause at the end, in the
+  manner of the clauses before it. It still names neither section 10 nor
+  section 11, which it lacked before this build; the plan says to leave
+  that so. In 1.1's body caps bullet the two counts changed and the two
+  new paths were added with this section's number, on one line more; its
+  other words are as they were. The bullet still does not name the
+  catch-up build's routes, `/proof-of-ignore-vote` at 64 KB and six at
+  4 KB, which it lacked before this build (6.2).
+- **The opening is not one paragraph.** The plan says "the opening
+  paragraph", and sections 7 and 9 have one long one. Here it is told in
+  short paragraphs, with the three requests in a block, as the
+  validator's section 35 tells its own. What it holds is what the plan
+  lists: this plan, the validator's section 35, and the three routes
+  with their bodies.
+- **The dated clause in the README's "Rate limits and bans".** "Not the
+  masterpod, which makes no outbound call" is build 1's sentence, and it
+  stays. The plan gives the clause as: the masterpod calls the public
+  reads of a validator, since 2026-11-08 the DAO stake read and since
+  the day of the build the two new reads. The second half is not so yet.
+  The masterpod calls `/list-dao-stakes` alone (`masterpodsoftware` at
+  cbd51ce, `src/dao/validators.client.js`), and its calls of the two new
+  reads come with the later plan. So the clause says that the door lets
+  the two reads through since 2026-11-27, that they are made for the
+  masterpod, and that it will call them once its own side is built. It
+  also says one thing that the plan's clause does not: the masterpod is
+  still not on the list of addresses that skip the rate limit. The old
+  sentence gave "makes no outbound call" as the reason why it is not on
+  it, and that reason no longer holds (the plan's known limit 8).
+- **One sentence of the plan's checks is not exact.** The plan's section
+  2.3 says of the import of `src/doors/validator.routes.js`: "It needs
+  the settings a door starts with". It needs none, as 9.2 found for the
+  same import: the table's imports reach the registry copy, read from
+  the committed file, and the `canonicalize` package, and nothing of
+  `src/config/env.js`. The import was run with no setting at all and
+  with a door's settings, with the same answer. The plan was not
+  changed.
+- **One place that the plan does not name** was first left as it was
+  and then changed on the user's word, given the same evening when the
+  build was reported: "Yes, bring it in line". A comment only, no line
+  of code. In `src/checks/account-signatures.js`, the comment of
+  `ANY_TWO_PAIRS` says who signs under the rule. A payment to the fund
+  signs under it too and was not named there. The comment had "transfers
+  to the fund, fund proposals", and it has "transfers to the fund,
+  payments to the fund (paymentToFund, docs/schemas.md section 12), fund
+  proposals" now. Those are the words that the validator's file of the
+  same name, which the door's is copied from, has since 80a2306, with
+  this file's section number in the place of the validator's. Nothing
+  else that the three routes make untrue was found. A search of `src/`,
+  `deploy/`, `scripts/`, `network/testnet.env`, the README and this file
+  for the stake's route and type, the fund, the public reads, the
+  masterpod and the counts of routes found only the places the plan
+  names, that comment, and the dated notes of the sections before this
+  one, which tell what was true when they were written. After the change
+  `node --check` passed on the file, its lines that are no comment were
+  the commit's, the checks below were run once more with the same
+  answers, and the real program was started once more as told below,
+  with the same 62 answers.
+- **Checks.** `node --check` passed on the three files, on Node 24.22.0.
+  One import of `src/doors/validator.routes.js` from the shell printed
+  the three new rows: `POST /payment-to-fund`, 65536 bytes,
+  `paymentToFundCheck`, row 4 of 37, after `/transfer-to-fund` and
+  before `/fund-proposal`; `POST /list-fund-payments` and `POST
+  /confirm-transaction`, 4096 bytes each, `publicReadCheck`, rows 22 and
+  23, after `/get-fund-proposal` and before `/transaction-approval`.
+  Each row is frozen, and each path stands once in the table. The same
+  import in a copy of 4cfade2 printed 34 routes and none of the three.
+- **Beyond the plan, the real program was started.** In a scratch folder
+  outside the repo the door was started by its own `src/server.js`,
+  once from a copy of the working tree and once from a copy of 4cfade2,
+  each on 127.0.0.1 with ports of its own and a machine file made for
+  the run. Behind both stood a stand-in for the worker, which answers
+  every POST with the count and the hash of the bytes it got. No
+  validator ran. The signatures were zero bytes of the right lengths,
+  which the door only decodes. 62 requests, every answer as expected, 57
+  of them through the door of the working tree. Passed on there, the
+  stand-in getting the very bytes that were sent: a payment signed by
+  two pairs and one signed by all three, with `businessLicense`,
+  `businessAI`, a word of one letter, a word of 32 characters and a word
+  that nobody knows, and one with a field beside the others that the
+  door does not know. Refused at the door with the worker's reason,
+  never reaching the stand-in: `paymentFor` with a space, with a hyphen,
+  with a line end after the word, of 33 characters, starting with a
+  digit, empty, left out, a number and a list; a stake and a plain
+  transfer at this route (`payload.transactionType must be
+  "paymentToFund"`); no `amount`, no `createdAt`, an `accountIdTo` that
+  is a number; no signatures; one pair alone, and the break-glass pair
+  alone (`signatures must come from at least 2 of the key pairs key1,
+  key2 and walletKey`); half a pair; a signature that does not decode; a
+  body that is a list, has no payload or is sent as `text/plain`.
+  Refused with the door's own two answers, which are not the worker's: a
+  body that is not JSON (400 `invalid JSON`) and a body above 64 KB (413
+  `request body too large`). A payment sent to `/transfer-to-fund` or to
+  `/anos-transfer` was refused for its type, and each of those two
+  routes still passed its own type, as `/list-dao-stakes` and
+  `/get-fund-proposal` passed their bodies. Both new reads passed with
+  their fields and with `{}`, and `/list-fund-payments` with a bad
+  `accountId` too, since the fields are the worker's to refuse. At the
+  reads a list, `null`, a text and a body sent as `text/plain` were 400
+  `bad request shape`, a body that is not JSON was 400 `invalid JSON`,
+  a body of 4,096 bytes passed, and bodies above that were 413, one of
+  them of 4,097 bytes. `POST /pay-fund`, `POST /get-transaction`, `GET
+  /list-fund-payments` and `POST /payment-to-fund/x` were 404. `OPTIONS
+  /payment-to-fund` was passed on with no body, and the stand-in's
+  answer came back with its header. The door's log had its four boot
+  lines and one `refused` line for each of the 34 refusals, and no line
+  for a request it passed on or answered with a 404. Its `GET /health`
+  answered 503 `degraded`, since the Mac of the build has no
+  certificate, with the stand-in's health embedded. Through the door of
+  4cfade2 the three routes were `404 { "error": "Not Found", "path" }`,
+  and a stake and `/list-dao-stakes` passed as before.
+- **Beyond the plan, the two tables side by side.** The 37 paths of the
+  door's table are the 37 `POST` paths the validator's routers serve at
+  80a2306, no more and no fewer.
+- **Not tried in this build.** A door of the network, nginx in front of
+  the door, and a doorman's restart on its VM. The three routes in front
+  of a real validator: the planning chat tried that with these same
+  three files, where a payment was written on five scratch validators
+  through the door and both reads answered through it. A payment that
+  the real masterpod allows: its route does not exist yet. The doormen
+  are not in the rig on the Mac of the build (`~/Desktop/Z-local`), so
+  this step had no run there.
+- **No door of the network was touched**, nothing was sent to a
+  validator, a doorman or a signing server, and no test script or
+  fixture was written into the repo.
