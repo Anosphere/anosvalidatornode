@@ -12,7 +12,7 @@ import {
   lockedTransferCancel,
 } from '../checks/follow-ups.js';
 import { publicReadCheck, signedReadCheck } from '../checks/reads.js';
-import { anosTransferCheck, fundProposalCheck, transferToFundCheck } from '../checks/transfers.js';
+import { anosTransferCheck, fundProposalCheck, paymentToFundCheck, transferToFundCheck } from '../checks/transfers.js';
 import {
   attachmentApprovalCheck,
   chainLinksCheck,
@@ -52,6 +52,7 @@ export const validatorRoutes = Object.freeze([
   { method: 'POST', path: '/create-account', maxBytes: 96 * 1024, check: createAccountCheck },
   { method: 'POST', path: '/anos-transfer', maxBytes: 64 * 1024, check: anosTransferCheck },
   { method: 'POST', path: '/transfer-to-fund', maxBytes: 64 * 1024, check: transferToFundCheck },
+  { method: 'POST', path: '/payment-to-fund', maxBytes: 64 * 1024, check: paymentToFundCheck },
   { method: 'POST', path: '/fund-proposal', maxBytes: 64 * 1024, check: fundProposalCheck },
 
   // The six follow-up routes, each with the kinds its worker handler
@@ -77,10 +78,12 @@ export const validatorRoutes = Object.freeze([
   { method: 'POST', path: '/list-assisted-transfers', maxBytes: 16 * 1024, check: signedReadCheck },
   { method: 'POST', path: '/list-disputed-escrows', maxBytes: 16 * 1024, check: signedReadCheck },
 
-  // The public reads (docs/schemas.md sections 6 and 7).
+  // The public reads (docs/schemas.md sections 6, 7 and 12).
   { method: 'POST', path: '/list-dao-stakes', maxBytes: 4 * 1024, check: publicReadCheck },
   { method: 'POST', path: '/list-fund-proposals', maxBytes: 4 * 1024, check: publicReadCheck },
   { method: 'POST', path: '/get-fund-proposal', maxBytes: 4 * 1024, check: publicReadCheck },
+  { method: 'POST', path: '/list-fund-payments', maxBytes: 4 * 1024, check: publicReadCheck },
+  { method: 'POST', path: '/confirm-transaction', maxBytes: 4 * 1024, check: publicReadCheck },
 
   // Validator to validator, verified against the registry.
   { method: 'POST', path: '/transaction-approval', maxBytes: 96 * 1024, check: transactionApprovalCheck },

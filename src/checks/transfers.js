@@ -3,14 +3,17 @@ import { refuse } from '../util/result.js';
 import { ANY_TWO_PAIRS, BREAK_GLASS_PAIR, checkSignaturesDecode } from './account-signatures.js';
 
 /**
- * The door's checks on the three transaction routes a wallet submits to
- * besides /create-account: /anos-transfer, /transfer-to-fund and
- * /fund-proposal. Each is the worker's shape function, copied with its
- * reasons (transfer.service.js checkShape, fund.service.js
- * checkTransferToFundShape and checkProposalShape), then the signatures
- * object walked under the type's signing rule (account-signatures.js
- * checkSignaturesDecode). The ids, the sender's account and its type, the
- * balance and the verification against the account's keys are the worker's.
+ * The door's checks on the four transaction routes a wallet submits to
+ * besides /create-account: /anos-transfer, /transfer-to-fund,
+ * /payment-to-fund (docs/schemas.md section 12) and /fund-proposal. Each
+ * is the worker's shape function, copied with its reasons
+ * (transfer.service.js checkShape, fund.service.js
+ * checkTransferToFundShape, checkPaymentToFundShape and
+ * checkProposalShape), then the signatures object walked under the type's
+ * signing rule (account-signatures.js checkSignaturesDecode). The ids, the
+ * sender's account and its type, the balance and the verification against
+ * the account's keys are the worker's, and so is the question to the
+ * masterpod before a payment to the fund is taken.
  */
 
 /** The transactionType of a plain transfer, out of a spending account, as the web app sends it. */
@@ -33,6 +36,12 @@ const BREAK_GLASS_TRANSFER = 'breakGlassTransfer';
 
 /** The transactionType of a stake: a transfer from a spending account to the fund, naming its purpose. */
 const TRANSFER_TO_FUND = 'transferToFund';
+
+/** The transactionType of a payment to the fund that is no stake: a transfer from a spending account to the fund, naming what it pays for (docs/schemas.md section 12). */
+const PAYMENT_TO_FUND = 'paymentToFund';
+
+/** How payload.paymentFor of a paymentToFund must look, the worker's rule: a short word, 1 to 32 letters and digits, the first a letter. The door keeps no list of the words either. */
+const PAYMENT_FOR = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 
 /** The transactionType of a fund proposal. */
 const FUND_PROPOSAL = 'fundProposal';
@@ -68,6 +77,14 @@ export function anosTransferCheck(body) {
 /** POST /transfer-to-fund: the transferToFund shape, then the signatures, any two pairs. */
 export function transferToFundCheck(body) {
   const problem = checkTransferToFundShape(body);
+  if (problem) return refuse(400, problem);
+  const bad = checkSignaturesDecode(body.signatures, ANY_TWO_PAIRS);
+  return bad ? refuse(400, bad) : null;
+}
+
+/** POST /payment-to-fund: the paymentToFund shape, with the form of paymentFor, then the signatures, any two pairs. */
+export function paymentToFundCheck(body) {
+  const problem = checkPaymentToFundShape(body);
   if (problem) return refuse(400, problem);
   const bad = checkSignaturesDecode(body.signatures, ANY_TWO_PAIRS);
   return bad ? refuse(400, bad) : null;
@@ -112,6 +129,25 @@ function checkTransferToFundShape(body) {
   if (typeof payload.accountIdTo !== 'string') return 'payload.accountIdTo must be a string';
   if (typeof payload.createdAt !== 'string') return 'payload.createdAt must be a string';
   if (typeof payload.stakeFor !== 'string') return 'payload.stakeFor must be a string';
+  if (!isObject(body.signatures)) return 'signatures must be an object';
+  return null;
+}
+
+/** Returns a description of the first structural problem with a paymentToFund, or null. The form of paymentFor is part of the shape. */
+function checkPaymentToFundShape(body) {
+  if (!isObject(body)) return 'body must be a JSON object';
+  if (!isObject(body.payload)) return 'payload must be an object';
+  const { payload } = body;
+  if (typeof payload.accountId !== 'string') return 'payload.accountId must be a string';
+  if (typeof payload.transactionId !== 'string') return 'payload.transactionId must be a string';
+  if (typeof payload.previousTransactionId !== 'string') return 'payload.previousTransactionId must be a string';
+  if (payload.transactionType !== PAYMENT_TO_FUND) return `payload.transactionType must be "${PAYMENT_TO_FUND}"`;
+  if (typeof payload.amount !== 'string') return 'payload.amount must be a string';
+  if (typeof payload.accountIdTo !== 'string') return 'payload.accountIdTo must be a string';
+  if (typeof payload.createdAt !== 'string') return 'payload.createdAt must be a string';
+  if (typeof payload.paymentFor !== 'string' || !PAYMENT_FOR.test(payload.paymentFor)) {
+    return 'payload.paymentFor must be 1 to 32 letters and digits, the first a letter';
+  }
   if (!isObject(body.signatures)) return 'signatures must be an object';
   return null;
 }
