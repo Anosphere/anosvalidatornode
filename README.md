@@ -79,7 +79,7 @@ One row for each route that a door lets through: its path, the largest body, wha
 | `/ready` | 4 KB | The ready's shape; `validator` as in `/join-request`. The leader, the hold and the tails are the worker's. |
 | `/tables-rows` | 4 KB | The read's shape, with `table` one of the five holding tables; `validator` is an active row, and its signature verifies. The rest is the worker's. |
 
-A worker's answer is relayed whole, whatever its size: a chunk of `/chain-links` with a hundred account creations is about six megabytes, and a page of `/held-rows` holds up to a hundred rows with their attachments.
+A worker's answer is relayed whole, whatever its size: a chunk of `/chain-links` with a hundred account creations is about six megabytes, and a page of `/held-rows` or of `/tables-rows` holds up to a hundred rows with their attachments.
 
 ### The keyholder door, port 3200
 
