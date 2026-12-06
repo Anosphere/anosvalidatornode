@@ -27,6 +27,7 @@ import {
   proofOfIgnoreVoteCheck,
   readyAnnouncementCheck,
   readyCheck,
+  tablesRowsCheck,
   transactionApprovalCheck,
 } from '../checks/validator-messages.js';
 
@@ -41,8 +42,9 @@ import {
  * legitimate hits them: a create-account measures 57.7 KB, a transfer or
  * follow-up with three pairs 28 KB, a signed read 9.5 KB, a proof with 24
  * receipts 8.5 KB, an official list of 1000 ids 65.7 KB, a chain chunk
- * read, a vote request, a report, a join request, a held rows request and
- * a ready under 1 KB each, a proof of a vote with 24 receipts about 12 KB.
+ * read, a vote request, a report, a join request, a held rows request, a
+ * ready and a tables rows request under 1 KB each, a proof of a vote with
+ * 24 receipts about 12 KB.
  * A worker's answer is relayed whole whatever its size (door/forward.js):
  * a chunk of a hundred account creations, about six megabytes, passes as
  * it is.
@@ -103,4 +105,8 @@ export const validatorRoutes = Object.freeze([
   { method: 'POST', path: '/join-request', maxBytes: 4 * 1024, check: joinRequestCheck },
   { method: 'POST', path: '/held-rows', maxBytes: 4 * 1024, check: heldRowsCheck },
   { method: 'POST', path: '/ready', maxBytes: 4 * 1024, check: readyCheck },
+
+  // The catch up of the tables: one page of a holding table as it would be
+  // at a tables check's cut, asked by a validator whose tables are off.
+  { method: 'POST', path: '/tables-rows', maxBytes: 4 * 1024, check: tablesRowsCheck },
 ].map(Object.freeze));

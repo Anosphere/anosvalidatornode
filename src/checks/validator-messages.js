@@ -9,7 +9,8 @@ import { BAD_SHAPE, canonicalBytes } from './signed-request.js';
  * The door's checks on the validator-to-validator routes: the seven of
  * doorman build 1 and, since the catch-up build (docs/schemas.md section
  * 3), the chain chunk read, the two vote messages, the no-answer report
- * and the three join messages. Every message is { payload, signature }: the
+ * and the three join messages, and the tables rows read of a validator
+ * that catches up its tables. Every message is { payload, signature }: the
  * payload signed as its RFC 8785 canonical bytes by the sending validator's
  * P-256 key, signature.key that signature as hex. The door holds every
  * validator's key, in the registry copy, so it verifies the sender in
@@ -19,7 +20,8 @@ import { BAD_SHAPE, canonicalBytes } from './signed-request.js';
  * leader calls; attachments.service.js for the attachment approval and
  * the proof of attachment acceptance; garlic-chain/chain-links.service.js
  * for the chunk read; votes/votes.messages.js for the votes and the
- * report; validators/join.service.js for the join), then what every
+ * report; validators/join.service.js for the join;
+ * daddy/tables-catch-up.js for the tables rows read), then what every
  * message gets (fromValidator). The embedded transaction or attachment
  * gets nothing beyond what the shape function requires of it; whether the
  * leader is the leader, whether the sender is counted or the next in the
@@ -73,13 +75,16 @@ const JOIN_REQUEST = 'joinRequest';
 const HELD_ROWS = 'heldRows';
 const READY = 'ready';
 
+/** payload.type of the tables rows read. */
+const TABLES_ROWS = 'tablesRows';
+
 /** The two directions of a vote. */
 const ACTIONS = Object.freeze(['ignore', 'include']);
 
 /** The two ways a voter answers. */
 const VOTES = Object.freeze(['yes', 'no']);
 
-/** The five holding tables a held rows request may name. */
+/** The five holding tables a held rows request or a tables rows read may name. */
 const HELD_ROW_TABLES = Object.freeze(['pending', 'locked_transactions', 'assisted_transfers', 'escrow_transfers', 'fund_proposals']);
 
 /** POST /transaction-approval. */
@@ -162,6 +167,11 @@ export function heldRowsCheck(body) {
 /** POST /ready: likewise. */
 export function readyCheck(body) {
   return fromValidator(body, { shape: checkReadyShape, senderField: 'validator' });
+}
+
+/** POST /tables-rows: the asker is an active row; that it is counted, the cap on `limit` and the check it asks about are the worker's. */
+export function tablesRowsCheck(body) {
+  return fromValidator(body, { shape: checkTablesRowsShape, senderField: 'validator' });
 }
 
 /**
@@ -505,5 +515,25 @@ function checkReadyShape(body) {
   const tail = checkTailFields(payload);
   if (tail) return tail;
   if (typeof payload.sentAt !== 'string') return 'payload.sentAt must be a string';
+  return null;
+}
+
+/** Returns a description of the first structural problem with a tables rows read, or null. */
+function checkTablesRowsShape(body) {
+  if (!isObject(body)) return 'body must be a JSON object';
+  if (!isObject(body.payload)) return 'payload must be an object';
+  if (!isObject(body.signature)) return 'signature must be an object';
+
+  const { payload, signature } = body;
+  if (payload.type !== TABLES_ROWS) return `payload.type must be "${TABLES_ROWS}"`;
+  if (!Number.isInteger(payload.validator) || payload.validator < 1) return 'payload.validator must be a positive integer';
+  if (typeof payload.at !== 'string') return 'payload.at must be a string';
+  if (!HELD_ROW_TABLES.includes(payload.table)) return `payload.table must be one of ${HELD_ROW_TABLES.join(', ')}`;
+  if (payload.afterTransactionId !== null && typeof payload.afterTransactionId !== 'string') {
+    return 'payload.afterTransactionId must be a string or null';
+  }
+  if (!Number.isInteger(payload.limit) || payload.limit < 1) return 'payload.limit must be a positive integer';
+  if (typeof payload.sentAt !== 'string') return 'payload.sentAt must be a string';
+  if (typeof signature.key !== 'string') return 'signature.key must be a string';
   return null;
 }
